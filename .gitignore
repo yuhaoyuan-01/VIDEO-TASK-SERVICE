@@ -1,0 +1,35 @@
+# 环境变量与密钥（.env.example 需要提交，作为模板保留）
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+.python-version
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 本地媒体、模型与临时文件
+media/*
+!media/.gitkeep
+.tmp/
+*.log
+*.part
+*.tmp
+*.wav
+
+# IDE / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

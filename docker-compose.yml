@@ -1,0 +1,148 @@
+name: video-task-service
+
+services:
+  namesrv:
+    image: apache/rocketmq:5.3.2
+    command: ["nameserver"]
+    environment:
+      HEAP_OPTS: "-Xms256m -Xmx256m -Xmn128m"
+    ports:
+      - "9876:9876"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9876'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  broker:
+    image: apache/rocketmq:5.3.2
+    command: ["bash", "/home/rocketmq/rocketmq-5.3.2/conf/init-rocketmq.sh"]
+    environment:
+      NAMESRV_ADDR: namesrv:9876
+      HEAP_OPTS: "-Xms1g -Xmx1g -Xmn512m -XX:MaxDirectMemorySize=512m"
+    depends_on:
+      namesrv:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+    volumes:
+      - ./broker.conf:/home/rocketmq/rocketmq-5.3.2/conf/broker.conf:ro
+      - ./scripts/init-rocketmq.sh:/home/rocketmq/rocketmq-5.3.2/conf/init-rocketmq.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test -f /tmp/rocketmq-init-complete &&
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/8081' &&
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'
+      interval: 5s
+      timeout: 5s
+      retries: 36
+      start_period: 45s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-video_tasks}
+      POSTGRES_USER: ${POSTGRES_USER:-video}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./server/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-video} -d ${POSTGRES_DB:-video_tasks}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  api:
+    build:
+      context: ./server
+    environment:
+      ROCKETMQ_PROXY_ADDR: ${ROCKETMQ_PROXY_ADDR:-broker:8081}
+      ROCKETMQ_TOPIC: ${ROCKETMQ_TOPIC:-video-task-request}
+      ROCKETMQ_CONSUMER_GROUP: ${ROCKETMQ_CONSUMER_GROUP:-GID_VIDEO_WORKER}
+      ROCKETMQ_REQUEST_TIMEOUT_SECONDS: ${ROCKETMQ_REQUEST_TIMEOUT_SECONDS:-10}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TASK_TTL_SECONDS: ${TASK_TTL_SECONDS:-3600}
+      SSE_POLL_SECONDS: ${SSE_POLL_SECONDS:-0.2}
+      SSE_HEARTBEAT_SECONDS: ${SSE_HEARTBEAT_SECONDS:-15}
+    depends_on:
+      broker:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    build:
+      context: ./server
+    command: ["python", "-m", "app.worker"]
+    environment:
+      ROCKETMQ_PROXY_ADDR: ${ROCKETMQ_PROXY_ADDR:-broker:8081}
+      ROCKETMQ_TOPIC: ${ROCKETMQ_TOPIC:-video-task-request}
+      ROCKETMQ_CONSUMER_GROUP: ${ROCKETMQ_CONSUMER_GROUP:-GID_VIDEO_WORKER}
+      ROCKETMQ_REQUEST_TIMEOUT_SECONDS: ${ROCKETMQ_REQUEST_TIMEOUT_SECONDS:-10}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TASK_TTL_SECONDS: ${TASK_TTL_SECONDS:-3600}
+      WORKER_HEALTH_PORT: ${WORKER_HEALTH_PORT:-8001}
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-video}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-video_tasks}"
+      CONSUMER_INVISIBLE_SECONDS: ${CONSUMER_INVISIBLE_SECONDS:-1800}
+      CONSUMER_AWAIT_SECONDS: ${CONSUMER_AWAIT_SECONDS:-5}
+      CONSUMER_RETRY_SECONDS: ${CONSUMER_RETRY_SECONDS:-15}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      DEVICE: ${DEVICE:-cpu}
+      COMPUTE_TYPE: ${COMPUTE_TYPE:-int8}
+      WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-}
+      WHISPER_DOWNLOAD_ROOT: ${WHISPER_DOWNLOAD_ROOT:-/models}
+      LOCAL_MEDIA_DIR: ${LOCAL_MEDIA_DIR:-/media}
+    depends_on:
+      broker:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./media:/media:ro
+      - whisper_models:/models
+    expose:
+      - "8001"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  postgres_data:
+  whisper_models:

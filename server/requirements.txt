@@ -1,0 +1,7 @@
+fastapi==0.115.12
+uvicorn==0.34.2
+redis==5.2.1
+rocketmq-python-client==5.1.1
+faster-whisper==1.2.1
+yt-dlp==2026.12.12
+psycopg[binary]==3.3.11
