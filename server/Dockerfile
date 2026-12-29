@@ -18,8 +18,16 @@ RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sou
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+ARG INSTALL_QA=false
+COPY requirements-qa.txt ./
+RUN if [ "$INSTALL_QA" = "true" ]; then \
+        pip install --no-cache-dir -r requirements-qa.txt; \
+    fi
+
 COPY app ./app
 COPY worker ./worker
+COPY qa ./qa
+COPY tests ./tests
 
 EXPOSE 8000 8001
 

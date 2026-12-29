@@ -36,6 +36,17 @@ class Settings:
     whisper_language: str | None
     whisper_download_root: str | None
     local_media_dir: str | None
+    deepseek_api_key: str | None
+    deepseek_base_url: str
+    deepseek_model: str
+    deepseek_timeout_seconds: float
+    deepseek_max_tokens: int
+    embedding_model: str
+    embedding_device: str
+    embedding_cache_dir: str | None
+    qa_candidate_k: int
+    qa_recall_k: int
+    qa_rrf_k: int
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -66,4 +77,19 @@ class Settings:
             whisper_language=_env_optional("WHISPER_LANGUAGE"),
             whisper_download_root=_env_optional("WHISPER_DOWNLOAD_ROOT"),
             local_media_dir=_env_optional("LOCAL_MEDIA_DIR"),
+            deepseek_api_key=_env_optional("DEEPSEEK_API_KEY"),
+            deepseek_base_url=os.getenv(
+                "DEEPSEEK_BASE_URL", "https://api.deepseek.com"
+            ),
+            deepseek_model=os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+            deepseek_timeout_seconds=_env_float("DEEPSEEK_TIMEOUT_SECONDS", 60.0),
+            deepseek_max_tokens=_env_int("DEEPSEEK_MAX_TOKENS", 1024),
+            embedding_model=os.getenv(
+                "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+            ),
+            embedding_device=os.getenv("EMBEDDING_DEVICE", "cpu"),
+            embedding_cache_dir=_env_optional("EMBEDDING_CACHE_DIR"),
+            qa_candidate_k=_env_int("QA_CANDIDATE_K", 20),
+            qa_recall_k=_env_int("QA_RECALL_K", 10),
+            qa_rrf_k=_env_int("QA_RRF_K", 60),
         )

@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class TaskStatus(str, Enum):
@@ -27,6 +27,17 @@ class TaskCreate(BaseModel):
     filename: str | None = Field(default=None, max_length=255)
     video_url: str | None = Field(default=None, max_length=2048)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_url_alias(cls, data: object) -> object:
+        if (
+            isinstance(data, dict)
+            and not data.get("video_url")
+            and data.get("url")
+        ):
+            return {**data, "video_url": data["url"]}
+        return data
 
 
 class TaskRecord(BaseModel):

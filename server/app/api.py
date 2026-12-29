@@ -24,6 +24,12 @@ from app.models import (
 )
 from app.rmq import build_client_configuration
 from app.store import AsyncTaskStore
+from qa.embeddings import EmbeddingService
+from qa.errors import QAConfigurationError, QAError, SegmentsNotReadyError
+from qa.generation import DeepSeekAnswerGenerator
+from qa.models import QAAnswer, QARequest
+from qa.retrieval import HybridRetriever
+from qa.service import QAService
 
 configure_logging()
 logger = logging.getLogger("app.api")
@@ -94,6 +100,30 @@ async def _start_producer(settings: Settings) -> Producer:
     raise RuntimeError("RocketMQ producer could not start") from last_error
 
 
+def _build_qa_service(settings: Settings) -> QAService:
+    retriever = HybridRetriever(settings.database_url)
+    embedder = EmbeddingService(
+        settings.embedding_model,
+        device=settings.embedding_device,
+        cache_dir=settings.embedding_cache_dir,
+    )
+    generator = DeepSeekAnswerGenerator(
+        api_key=settings.deepseek_api_key,
+        base_url=settings.deepseek_base_url,
+        model=settings.deepseek_model,
+        timeout_seconds=settings.deepseek_timeout_seconds,
+        max_tokens=settings.deepseek_max_tokens,
+    )
+    return QAService(
+        retriever,
+        embedder,
+        generator,
+        candidate_k=settings.qa_candidate_k,
+        recall_k=settings.qa_recall_k,
+        rrf_k=settings.qa_rrf_k,
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings.from_env()
@@ -117,6 +147,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.send_lock = asyncio.Lock()
     app.state.task_store = AsyncTaskStore(redis)
     app.state.subscribers = SubscriberRegistry()
+    app.state.qa = _build_qa_service(settings)
+    logger.info(
+        "QA service ready: embedding_model=%s deepseek_model=%s configured=%s",
+        settings.embedding_model,
+        settings.deepseek_model,
+        bool(settings.deepseek_api_key),
+    )
     logger.info(
         "API startup complete: rocketmq_proxy=%s topic=%s group=%s redis=%s",
         settings.rocketmq_proxy_addr,
@@ -312,6 +349,7 @@ async def get_task(task_id: str, request: Request) -> TaskRecord:
 
 
 @app.get("/tasks/{task_id}/events")
+@app.get("/stream/{task_id}")
 async def task_events(task_id: str, request: Request) -> StreamingResponse:
     store: AsyncTaskStore = request.app.state.task_store
     try:
@@ -335,6 +373,39 @@ async def task_events(task_id: str, request: Request) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.post("/qa/ask", response_model=QAAnswer)
+def ask_question(payload: QARequest, request: Request) -> QAAnswer:
+    """Answer a question with hybrid segment retrieval and grounded citations."""
+    service: QAService = request.app.state.qa
+    try:
+        return service.ask(payload.video_id, payload.question)
+    except SegmentsNotReadyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except QAConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    except QAError as exc:
+        logger.warning(
+            "QA request failed: video_id=%s error=%s",
+            payload.video_id,
+            exc,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    except Exception:
+        logger.exception(
+            "Unexpected QA request failure: video_id=%s", payload.video_id
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Question answering is temporarily unavailable",
+        )
 
 
 @app.get("/health")
