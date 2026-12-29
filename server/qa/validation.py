@@ -9,6 +9,9 @@ from .models import (
 )
 
 _EPSILON = 1e-6
+# [mm:ss] markers have one-second resolution; allow a one-second rounding
+# tolerance when checking them against fractional Segment boundaries.
+_MARKER_TOLERANCE_SECONDS = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +47,17 @@ def _is_interval_covered(
     )
 
 
+def _is_marker_covered(
+    seconds: float, ranges: Sequence[tuple[float, float]]
+) -> bool:
+    return any(
+        range_start - _MARKER_TOLERANCE_SECONDS - _EPSILON
+        <= seconds
+        <= range_end + _MARKER_TOLERANCE_SECONDS + _EPSILON
+        for range_start, range_end in ranges
+    )
+
+
 def _format_marker(seconds: float) -> str:
     total = int(seconds)
     return f"{total // 60:02d}:{total % 60:02d}"
@@ -56,9 +70,10 @@ def validate_answer(
 
     This function is pure: it does not call the LLM or any external service.
     A citation is valid only when its entire interval lies inside the union of
-    the recalled Segment intervals. For INFO answers, every [mm:ss] marker in
-    the answer must point inside that same union, and at least one marker is
-    required.
+    the recalled Segment intervals. For INFO answers, at least one [mm:ss]
+    marker is required, and each marker must point inside that union. Markers
+    are accepted within one second of the union because [mm:ss] has only
+    one-second resolution while Segment boundaries can be fractional.
     """
     if answer.severity == "REFUSAL":
         return ValidationResult(valid=True)
@@ -83,7 +98,7 @@ def validate_answer(
         reasons.append("INFO answer has no [mm:ss] marker")
     else:
         for marker in markers:
-            if not _is_interval_covered(marker, marker, ranges):
+            if not _is_marker_covered(marker, ranges):
                 reasons.append(
                     f"marker [{_format_marker(marker)}] is outside the recalled "
                     "Segment union"
