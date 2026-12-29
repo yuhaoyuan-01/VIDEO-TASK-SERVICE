@@ -3,7 +3,8 @@
 FastAPI + RocketMQ 5.x + Redis + PostgreSQL（pgvector）的最小视频转写与检索问答后端：
 
 - `POST /tasks` 创建任务并发送到 RocketMQ Topic `video-task-request`。
-- Worker 使用 RocketMQ **SimpleConsumer**（负载均衡组 `GID_VIDEO_WORKER`）消费任务，通过 yt-dlp 或本地挂载获取视频，用 FFmpeg 提取 16 kHz 单声道 WAV 并切片，再调用 faster-whisper 转写，最终将带全局时间戳的 Segment 写入 PostgreSQL。
+- `POST /tasks/upload` 接收 multipart 视频文件，保存到 API/Worker 共享的 `/uploads` 卷并创建同结构任务；后续转写与问答链路完全复用链接任务。
+- Worker 使用 RocketMQ **SimpleConsumer**（负载均衡组 `GID_VIDEO_WORKER`）消费任务，通过 yt-dlp、本地挂载或 `/uploads` 获取视频，用 FFmpeg 提取 16 kHz 单声道 WAV 并切片，再调用 faster-whisper 转写，最终将带全局时间戳的 Segment 写入 PostgreSQL。
 - 任务状态保存在 Redis；`GET /tasks/{task_id}/events` 以 SSE 返回任务状态，客户端断开后清理订阅。
 - `POST /qa/ask` 对已入库的 Segment 做 pgvector 向量检索 + PostgreSQL 全文检索的 RRF 混合召回，调用 DeepSeek JSON 输出，并对引用时间戳做程序级落域校验。
 - `GET /health` 返回 API 依赖检查；Worker 内部 `8001` 端口也提供依赖检查。
@@ -56,6 +57,13 @@ curl -sS -X POST http://127.0.0.1:8000/tasks \
 curl -sS -X POST http://127.0.0.1:8000/tasks \
   -H 'Content-Type: application/json' \
   -d '{"video_url":"demo.mp4"}'
+```
+
+直接上传本地视频（multipart 字段名为 `file`；文件保存到共享 `uploads_data` 卷，默认上限 2 GiB）：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/tasks/upload \
+  -F "file=@C:/videos/demo.mp4"
 ```
 
 返回 `202 Accepted`，例如：
@@ -160,6 +168,8 @@ Worker 使用 SimpleConsumer，配置：
 | `WHISPER_LANGUAGE` | 未设置（自动检测） | 可固定为 `zh`、`en` 等 |
 | `WHISPER_DOWNLOAD_ROOT` | 容器内 `/models` | 模型缓存目录（Compose 使用命名卷） |
 | `LOCAL_MEDIA_DIR` | 容器内 `/media` | 本地视频挂载根目录 |
+| `UPLOAD_DIR` | 容器内 `/uploads` | `POST /tasks/upload` 的共享存储目录（API 可写，Worker 只读） |
+| `UPLOAD_MAX_BYTES` | `2147483648` | 上传文件大小上限（字节） |
 | `DEEPSEEK_API_KEY` | 空 | `/qa/ask` 的 DeepSeek 密钥；为空时返回 503 |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API 基地址 |
 | `DEEPSEEK_MODEL` | `deepseek-chat` | 生成模型 |
@@ -191,7 +201,8 @@ video-task-service/
     │   ├── 001_create_segments.sql
     │   └── 002_add_qa_embeddings.sql
     ├── app/
-    │   ├── api.py                # FastAPI 路由、SSE 与 /qa/ask
+    │   ├── api.py                # FastAPI 路由、SSE、上传与 /qa/ask
+    │   ├── uploads.py            # multipart 上传落盘与校验
     │   ├── worker.py             # SimpleConsumer 循环与状态机
     │   ├── store.py              # Redis 任务记录
     │   ├── events.py             # SSE 事件格式化与历史回放

@@ -32,6 +32,7 @@ class TranscriptionPipeline:
                 video_url,
                 work_dir=work_dir,
                 local_media_dir=self._settings.local_media_dir,
+                upload_dir=self._settings.upload_dir,
             )
             logger.info(
                 "Media resolved: task_id=%s video_id=%s source=%s",

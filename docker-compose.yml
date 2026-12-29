@@ -94,6 +94,8 @@ services:
       QA_CANDIDATE_K: ${QA_CANDIDATE_K:-20}
       QA_RECALL_K: ${QA_RECALL_K:-10}
       QA_RRF_K: ${QA_RRF_K:-60}
+      UPLOAD_DIR: ${UPLOAD_DIR:-/uploads}
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-2147483648}
     depends_on:
       broker:
         condition: service_healthy
@@ -103,6 +105,7 @@ services:
         condition: service_healthy
     volumes:
       - qa_models:/qa_models
+      - uploads_data:/uploads
     ports:
       - "8000:8000"
     healthcheck:
@@ -138,6 +141,7 @@ services:
       WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-}
       WHISPER_DOWNLOAD_ROOT: ${WHISPER_DOWNLOAD_ROOT:-/models}
       LOCAL_MEDIA_DIR: ${LOCAL_MEDIA_DIR:-/media}
+      UPLOAD_DIR: ${UPLOAD_DIR:-/uploads}
     depends_on:
       broker:
         condition: service_healthy
@@ -147,6 +151,7 @@ services:
         condition: service_healthy
     volumes:
       - ./media:/media:ro
+      - uploads_data:/uploads:ro
       - whisper_models:/models
     expose:
       - "8001"
@@ -165,3 +170,4 @@ volumes:
   postgres_data:
   whisper_models:
   qa_models:
+  uploads_data:

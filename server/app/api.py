@@ -6,7 +6,7 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
-from fastapi import Body, FastAPI, HTTPException, Request, status
+from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from redis.asyncio import Redis
 from rocketmq import Message, Producer
@@ -24,6 +24,7 @@ from app.models import (
 )
 from app.rmq import build_client_configuration
 from app.store import AsyncTaskStore
+from app.uploads import save_uploaded_video
 from qa.embeddings import EmbeddingService
 from qa.errors import QAConfigurationError, QAError, SegmentsNotReadyError
 from qa.generation import DeepSeekAnswerGenerator
@@ -237,14 +238,9 @@ async def _task_event_stream(
         )
 
 
-@app.post(
-    "/tasks",
-    response_model=TaskAccepted,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-async def create_task(
+async def _accept_new_task(
     request: Request,
-    payload: TaskCreate | None = Body(default=None),
+    request_payload: dict[str, Any],
 ) -> TaskAccepted:
     settings: Settings = request.app.state.settings
     store: AsyncTaskStore = request.app.state.task_store
@@ -252,9 +248,6 @@ async def create_task(
     send_lock: asyncio.Lock = request.app.state.send_lock
 
     now = utc_now()
-    request_payload: dict[str, Any] = (
-        payload.model_dump(mode="json", exclude_none=True) if payload else {}
-    )
     task = TaskRecord(
         task_id=uuid.uuid4().hex,
         status=TaskStatus.QUEUED,
@@ -327,6 +320,49 @@ async def create_task(
         task_id=task.task_id,
         status=TaskStatus.QUEUED,
         message_id=receipt.message_id,
+    )
+
+
+@app.post(
+    "/tasks",
+    response_model=TaskAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_task(
+    request: Request,
+    payload: TaskCreate | None = Body(default=None),
+) -> TaskAccepted:
+    request_payload: dict[str, Any] = (
+        payload.model_dump(mode="json", exclude_none=True) if payload else {}
+    )
+    return await _accept_new_task(request, request_payload)
+
+
+@app.post(
+    "/tasks/upload",
+    response_model=TaskAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_upload_task(
+    request: Request,
+    file: UploadFile = File(...),
+) -> TaskAccepted:
+    settings: Settings = request.app.state.settings
+    stored = await save_uploaded_video(
+        file,
+        upload_dir=settings.upload_dir,
+        max_bytes=settings.upload_max_bytes,
+    )
+    logger.info(
+        "Upload stored for task submission: filename=%s bytes=%d path=%s",
+        stored.filename,
+        stored.size_bytes,
+        stored.path,
+    )
+    payload = TaskCreate(filename=stored.filename, video_url=str(stored.path))
+    return await _accept_new_task(
+        request,
+        payload.model_dump(mode="json", exclude_none=True),
     )
 
 

@@ -86,8 +86,17 @@ def _is_supported_public_host(host: str) -> bool:
     )
 
 
-def _resolve_local(raw: str, local_media_dir: str | None) -> ResolvedMedia:
-    if not local_media_dir:
+def _resolve_local(
+    raw: str,
+    local_media_dir: str | None,
+    upload_dir: str | None = None,
+) -> ResolvedMedia:
+    roots = [
+        Path(configured).expanduser().resolve()
+        for configured in (local_media_dir, upload_dir)
+        if configured
+    ]
+    if not roots:
         raise PermanentTaskError(
             "Local media is not available; provide a public YouTube or Bilibili link"
         )
@@ -98,29 +107,34 @@ def _resolve_local(raw: str, local_media_dir: str | None) -> ResolvedMedia:
             raise PermanentTaskError(
                 f"Unsupported local file URL host: {parsed.netloc}"
             )
-        candidate = Path(unquote(parsed.path))
+        raw_path = Path(unquote(parsed.path))
     else:
-        candidate = Path(raw)
+        raw_path = Path(raw)
 
-    root = Path(local_media_dir).expanduser().resolve()
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    resolved = candidate.resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise PermanentTaskError(
-            f"Local media path must be inside {root}"
-        ) from exc
-    if not resolved.is_file():
-        raise PermanentTaskError(f"Local media file not found: {raw}")
+    resolved_paths: list[Path] = []
+    for root in roots:
+        candidate = raw_path if raw_path.is_absolute() else root / raw_path
+        resolved = candidate.resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            continue
+        resolved_paths.append(resolved)
 
-    digest = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:16]
-    return ResolvedMedia(
-        video_id=f"local-{digest}",
-        path=resolved,
-        source="local",
-    )
+    if not resolved_paths:
+        locations = " or ".join(str(root) for root in roots)
+        raise PermanentTaskError(f"Local media path must be inside {locations}")
+
+    for resolved in resolved_paths:
+        if resolved.is_file():
+            digest = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:16]
+            return ResolvedMedia(
+                video_id=f"local-{digest}",
+                path=resolved,
+                source="local",
+            )
+
+    raise PermanentTaskError(f"Local media file not found: {raw}")
 
 
 def _downloaded_file(info: dict[str, Any], download_dir: Path) -> Path:
@@ -200,6 +214,7 @@ def resolve_media(
     *,
     work_dir: Path,
     local_media_dir: str | None,
+    upload_dir: str | None = None,
 ) -> ResolvedMedia:
     raw = video_url.strip()
     if not raw:
@@ -220,7 +235,7 @@ def resolve_media(
         return _download_public_video(raw, work_dir / "download")
 
     if parsed.scheme in {"", "file"}:
-        return _resolve_local(raw, local_media_dir)
+        return _resolve_local(raw, local_media_dir, upload_dir)
 
     raise PermanentTaskError(f"Unsupported video URL scheme: {parsed.scheme}")
 

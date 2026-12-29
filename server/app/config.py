@@ -47,6 +47,8 @@ class Settings:
     qa_candidate_k: int
     qa_recall_k: int
     qa_rrf_k: int
+    upload_dir: str = "/uploads"
+    upload_max_bytes: int = 2 * 1024**3
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -92,4 +94,6 @@ class Settings:
             qa_candidate_k=_env_int("QA_CANDIDATE_K", 20),
             qa_recall_k=_env_int("QA_RECALL_K", 10),
             qa_rrf_k=_env_int("QA_RRF_K", 60),
+            upload_dir=os.getenv("UPLOAD_DIR", "/uploads"),
+            upload_max_bytes=_env_int("UPLOAD_MAX_BYTES", 2 * 1024**3),
         )
