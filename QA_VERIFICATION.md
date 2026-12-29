@@ -102,8 +102,10 @@ reasons = ('citation[0] [120.000, 125.000] is outside the recalled Segment union
 grounded = {"severity":"REFUSAL","answer":"根据当前视频内容，无法回答该问题。","citations":[]}
 ```
 
-即：越界的 citation 或 `[mm:ss]` 会让整个 INFO 回答降级为 REFUSAL；当前实现选择“整条回答降级”，而不是局部移除引用。
+即：越界的 citation 或超出容差的 `[mm:ss]` 会让整个 INFO 回答降级为 REFUSAL；当前实现选择“整条回答降级”，而不是局部移除引用。
 `validate_answer` 和 `ground_answer` 是不依赖数据库、网络或 LLM 的纯函数。
+
+补充：`[mm:ss]` 只有整秒精度，而模型常把分块起点向下取整（例如 Segment 14.28 被引用为 `[00:14]`）。因此 `validate_answer` 对 `[mm:ss]` 标记允许 1 秒容差；Citation 的区间仍要求完全落在召回并集内，不放松。对应用例为 `test_marker_rounded_to_whole_second_before_fractional_segment_is_valid`。
 
 ## 5. RRF 混合检索证据
 
@@ -155,12 +157,12 @@ docker compose exec -T api python -m unittest discover -s tests -v
 ```
 
 ```text
-Ran 19 tests in 0.001s
+Ran 20 tests in 0.001s
 
 OK
 ```
 
-19 个用例覆盖 `QAAnswer`/`Citation`/`QARequest` 契约、RRF 排名与分数、以及引用/`[mm:ss]` 落域校验。
+20 个用例覆盖 `QAAnswer`/`Citation`/`QARequest` 契约、RRF 排名与分数、以及引用/`[mm:ss]` 落域校验（含 1 秒标记容差）。
 
 Compose 状态：`api`、`worker`、`postgres`、`redis`、`broker`、`namesrv` 六个服务均为 `healthy`。
 健康检查实际输出：

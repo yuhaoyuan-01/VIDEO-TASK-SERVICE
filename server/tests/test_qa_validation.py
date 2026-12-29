@@ -86,6 +86,17 @@ class ValidateAnswerTests(unittest.TestCase):
         self.assertFalse(result.valid)
         self.assertTrue(any("outside" in reason for reason in result.reasons))
 
+    def test_marker_rounded_to_whole_second_before_fractional_segment_is_valid(self) -> None:
+        answer = QAAnswer(
+            severity="INFO",
+            answer="The keeper wrote it down [00:14].",
+            citations=[{"start_sec": 14.28, "end_sec": 17.88}],
+        )
+
+        result = validate_answer(answer, [segment(14.28, 17.88)])
+
+        self.assertTrue(result.valid, result.reasons)
+
     def test_marker_outside_recalled_union_is_rejected(self) -> None:
         answer = QAAnswer(
             severity="INFO",

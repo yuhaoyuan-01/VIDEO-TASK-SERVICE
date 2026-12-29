@@ -112,7 +112,7 @@ curl -sS -X POST http://127.0.0.1:8000/qa/ask \
 
 - 先按 `video_id` 检查是否有 Segment；没有时返回 `409`。缺失的 embedding 会在首次提问时按该视频的 Segment 自动补齐，重复文本只编码一次。
 - 向量检索（pgvector HNSW，余弦）与全文检索（GIN，English `tsvector`）各自取 Top-K，再用 RRF（`k=60`）融合；默认每个列表取 20 条候选、最终召回 10 条。同一 `[start_sec, end_sec, transcript]` 的重复 Segment 在检索前去重。
-- DeepSeek 以 `response_format={"type":"json_object"}` 返回 JSON；`QAAnswer`/`Citation` 由 Pydantic 校验。INFO 必须至少有一条 citation 且带 `[mm:ss]` 引用；citation 区间和 `[mm:ss]` 都必须落在本次召回 Segment 时间范围的并集内。任何一项越界都会把整条回答降级为固定模板的 REFUSAL。
+- DeepSeek 以 `response_format={"type":"json_object"}` 返回 JSON；`QAAnswer`/`Citation` 由 Pydantic 校验。INFO 必须至少有一条 citation 且带 `[mm:ss]` 引用；citation 区间必须完全落在本次召回 Segment 时间范围的并集内，`[mm:ss]` 标记允许与并集边界相差 1 秒（标记只有整秒精度）。任何 citation 越界或标记超出容差都会把整条回答降级为固定模板的 REFUSAL。
 - 输出解析失败、或 LLM 返回 REFUSAL 时，同样返回固定拒答模板；不向客户端透传未校验的模型文本。未配置 `DEEPSEEK_API_KEY` 或上游不可用时返回 `503`。
 - 详细验收输出见 [QA_VERIFICATION.md](QA_VERIFICATION.md)。
 
