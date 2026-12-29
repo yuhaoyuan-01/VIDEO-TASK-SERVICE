@@ -9,6 +9,7 @@ TASK_KEY_PREFIX = "video-task:"
 
 # Fail a task only if it is still queued. This prevents a late send-error handler
 # from overwriting a state update made by the worker after the message was accepted.
+# KEYS[1] is the task hash; KEYS[2] is the string status mirror.
 _FAIL_IF_QUEUED_SCRIPT = """
 local current = redis.call('HGET', KEYS[1], 'status')
 if not current or current ~= 'queued' then
@@ -20,12 +21,18 @@ redis.call('HSET', KEYS[1],
   'completed_at', ARGV[2],
   'updated_at', ARGV[2])
 redis.call('EXPIRE', KEYS[1], ARGV[3])
+redis.call('SET', KEYS[2], 'failed')
+redis.call('EXPIRE', KEYS[2], ARGV[3])
 return 1
 """
 
 
 def task_key(task_id: str) -> str:
     return f"{TASK_KEY_PREFIX}{task_id}"
+
+
+def task_status_key(task_id: str) -> str:
+    return f"task:{task_id}:status"
 
 
 def task_to_mapping(task: TaskRecord) -> dict[str, str]:
@@ -57,8 +64,12 @@ class AsyncTaskStore:
 
     async def create(self, task: TaskRecord, ttl_seconds: int) -> None:
         key = task_key(task.task_id)
-        await self._redis.hset(key, mapping=task_to_mapping(task))
-        await self._redis.expire(key, ttl_seconds)
+        status_key = task_status_key(task.task_id)
+        pipe = self._redis.pipeline(transaction=True)
+        pipe.hset(key, mapping=task_to_mapping(task))
+        pipe.expire(key, ttl_seconds)
+        pipe.set(status_key, task.status.value, ex=ttl_seconds)
+        await pipe.execute()
 
     async def get(self, task_id: str) -> TaskRecord | None:
         data = await self._redis.hgetall(task_key(task_id))
@@ -70,16 +81,21 @@ class AsyncTaskStore:
         self, task_id: str, message_id: str, ttl_seconds: int
     ) -> None:
         key = task_key(task_id)
-        await self._redis.hset(key, "message_id", message_id)
-        await self._redis.expire(key, ttl_seconds)
+        status_key = task_status_key(task_id)
+        pipe = self._redis.pipeline(transaction=True)
+        pipe.hset(key, "message_id", message_id)
+        pipe.expire(key, ttl_seconds)
+        pipe.expire(status_key, ttl_seconds)
+        await pipe.execute()
 
     async def fail_if_queued(
         self, task_id: str, error: str, ttl_seconds: int
     ) -> bool:
         result = await self._redis.eval(
             _FAIL_IF_QUEUED_SCRIPT,
-            1,
+            2,
             task_key(task_id),
+            task_status_key(task_id),
             error,
             utc_now(),
             ttl_seconds,
@@ -104,9 +120,10 @@ class SyncTaskStore:
             for field, value in task.model_dump(mode="json").items()
             if value is None
         ]
-        pipe = self._redis.pipeline()
+        pipe = self._redis.pipeline(transaction=True)
         pipe.hset(key, mapping=task_to_mapping(task))
         if omitted:
             pipe.hdel(key, *omitted)
         pipe.expire(key, ttl_seconds)
+        pipe.set(task_status_key(task.task_id), task.status.value, ex=ttl_seconds)
         pipe.execute()
