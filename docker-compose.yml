@@ -53,7 +53,7 @@ services:
       start_period: 5s
 
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-video_tasks}
       POSTGRES_USER: ${POSTGRES_USER:-video}
@@ -71,6 +71,8 @@ services:
   api:
     build:
       context: ./server
+      args:
+        INSTALL_QA: "true"
     environment:
       ROCKETMQ_PROXY_ADDR: ${ROCKETMQ_PROXY_ADDR:-broker:8081}
       ROCKETMQ_TOPIC: ${ROCKETMQ_TOPIC:-video-task-request}
@@ -80,11 +82,27 @@ services:
       TASK_TTL_SECONDS: ${TASK_TTL_SECONDS:-3600}
       SSE_POLL_SECONDS: ${SSE_POLL_SECONDS:-0.2}
       SSE_HEARTBEAT_SECONDS: ${SSE_HEARTBEAT_SECONDS:-15}
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-video}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-video_tasks}"
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      DEEPSEEK_TIMEOUT_SECONDS: ${DEEPSEEK_TIMEOUT_SECONDS:-60}
+      DEEPSEEK_MAX_TOKENS: ${DEEPSEEK_MAX_TOKENS:-1024}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
+      EMBEDDING_CACHE_DIR: ${EMBEDDING_CACHE_DIR:-/qa_models}
+      QA_CANDIDATE_K: ${QA_CANDIDATE_K:-20}
+      QA_RECALL_K: ${QA_RECALL_K:-10}
+      QA_RRF_K: ${QA_RRF_K:-60}
     depends_on:
       broker:
         condition: service_healthy
       redis:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - qa_models:/qa_models
     ports:
       - "8000:8000"
     healthcheck:
@@ -146,3 +164,4 @@ services:
 volumes:
   postgres_data:
   whisper_models:
+  qa_models:
